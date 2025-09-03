@@ -19,7 +19,6 @@
 
 // ---------------- Config ----------------
 struct Config {
-    float pixelSize = 10.0f;
     float d20Radius = 15.0f;
     float labelScale = 16.0f;        // world units
     int   rollDuration = 2000;       // ms
@@ -28,17 +27,16 @@ struct Config {
     float gravity = 0.002f;
     float groundLevel = 0.0f;
     int   flashDuration = 500;       // ms
-    Color flashColor = RED;
+    Color flashColor = BLUE;
     int   labelCanvasSize = 64;      // px
     int   labelFontSize = 42;        // px
     Color labelTextColor = WHITE;
-    Color backgroundColor = { 26, 26, 26, 255 }; // matches CRT gray
+    Color backgroundColor = { 26, 26, 26, 255 }; 
     int   faceNumbers[20] = {9,6,16,3,19,14,11,1,17,8,18,5,15,12,2,4,13,7,10,20};
     float initialAngularVelocity = 1.0f;
     float angularVelocityDamping = 0.98f;
     float bounceSpeed = 0.05f;
     float bounceDamping = -0.6f;
-    float pixelHeightRatio = 2.0f;
 } cfg;
 
 // -------------- Icosahedron Mesh + Face Data --------------
@@ -177,7 +175,7 @@ int main(){
     std::vector<FaceInfo> facesInner;
     Mesh innerMesh = GenIcosahedronMesh(cfg.d20Radius - 0.1f, facesInner);
     Model innerModel = LoadModelFromMesh(innerMesh);
-    innerModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].color = {34,34,34,255};
+    innerModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].color = {255,100,100,255};
 
     // Labels
     std::vector<Label> labels; labels.reserve(20);
@@ -217,8 +215,8 @@ int main(){
                 rotation.z += anim.angularVel.z * (float)(1.0 - t);
                 anim.angularVel = Vector3Scale(anim.angularVel, cfg.angularVelocityDamping);
                 anim.verticalSpeed -= cfg.gravity;
-                anim.currentScale += anim.verticalSpeed;
-                if (anim.currentScale < cfg.groundLevel){
+                anim.currentScale -= anim.verticalSpeed;
+                if (anim.currentScale > cfg.groundLevel){
                     anim.currentScale = cfg.groundLevel;
                     anim.verticalSpeed *= cfg.bounceDamping;
                 }
@@ -259,6 +257,7 @@ int main(){
                 // Apply overall squash/scale
                 Matrix Mrot = MatrixRotateXYZ({rotation.x, rotation.y, rotation.z});
                 float s = cfg.initialScale - anim.currentScale;
+                // translate left to make space for another die
                 Matrix Msca = MatrixScale(s, s, s);
                 Matrix M = MatrixMultiply(Mrot, Msca);
 
