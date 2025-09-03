@@ -22,7 +22,6 @@ struct Config {
     float pixelSize = 10.0f;
     float d20Radius = 15.0f;
     float labelScale = 16.0f;        // world units
-    float lineWidth = 1.0f;          // OpenGL line width support is spotty; raylib wires are thin
     int   rollDuration = 2000;       // ms
     int   stopDuration = 3000;       // ms
     float initialScale = 1.2f;
@@ -248,6 +247,8 @@ int main(){
             Vector3 n = Vector3Transform(faces[i].normal, Mrot);
             label.pos = Vector3Add(label.pos, Vector3Scale(Vector3Normalize(n), 1.5f * s));
             Vector3 dir = Vector3Normalize(Vector3Subtract(cam.position, label.pos));
+            // set the label normal
+            label.normal = n;
             label.visible = (Vector3DotProduct(n, dir) > 0.0f);
         }
 

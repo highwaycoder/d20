@@ -18,3 +18,5 @@ d20.vcxproj
 d20.vcxproj.filters
 Makefile
 d20
+compile_commands.json
+.cache
