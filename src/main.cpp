@@ -4,9 +4,14 @@
 // Requires raylib 4.5+ (tested on 5.0). 
 // No external deps.
 
+// turn off all warnings for raylib header files
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wall"
+#pragma GCC diagnostic ignored "-Wextra"
 #include <raylib.h>
 #include <raymath.h>
 #include <rlgl.h>
+#pragma GCC diagnostic pop
 #include <vector>
 #include <string>
 #include <cmath>
@@ -15,8 +20,8 @@
 // ---------------- Config ----------------
 struct Config {
     float pixelSize = 10.0f;
-    float d20Radius = 25.0f;
-    float labelScale = 12.0f;        // world units
+    float d20Radius = 15.0f;
+    float labelScale = 16.0f;        // world units
     float lineWidth = 1.0f;          // OpenGL line width support is spotty; raylib wires are thin
     int   rollDuration = 2000;       // ms
     int   stopDuration = 3000;       // ms
@@ -65,7 +70,7 @@ static Mesh GenIcosahedronMesh(float radius, std::vector<FaceInfo>& facesOut) {
     };
 
     // Fill Mesh
-    Mesh m = {0};
+    Mesh m;
     m.triangleCount = (int)tris.size();
     m.vertexCount = m.triangleCount * 3;
     m.vertices = (float*)MemAlloc(m.vertexCount * 3 * sizeof(float));
@@ -119,119 +124,6 @@ static Texture2D MakeNumberTexture(int number, int sizePx, int fontPx, Color bg,
     return t;
 }
 
-// -------------- Post-process Shaders --------------
-static const char* PIXELATE_FS = R"(#version 330
-in vec2 fragTexCoord; in vec4 fragColor;
-out vec4 finalColor;
-uniform sampler2D texture0; // input texture
-uniform vec2 resolution;     // screen size
-uniform float pixelSize;     // px size
-uniform float pixelHeightRatio; // vertical scaling
-void main(){
-    vec2 uv = fragTexCoord;
-    float dx = (pixelSize / pixelHeightRatio) / resolution.x;
-    float dy = pixelSize / resolution.y;
-    vec2 coord = vec2(dx * floor(uv.x/dx), dy * floor(uv.y/dy));
-    finalColor = texture(texture0, coord) * vec4(0.3,1.0,0.3,1.0);
-}
-)";
-
-static const char* CRT_FS = R"(#version 330
-in vec2 fragTexCoord; in vec4 fragColor;
-out vec4 finalColor;
-uniform sampler2D texture0; // input texture
-uniform float time;
-uniform vec2 resolution;
-uniform float curvature;
-uniform float vignetteAmount;
-uniform float scanlineIntensity;
-uniform float scanlineCount;
-uniform float flickerAmount;
-uniform float bloomStrength;
-uniform float glowStrength;
-uniform float glowSpread;
-uniform float glowThreshold;
-uniform float colorBleedStrength;
-uniform float colorBleedSpread;
-uniform float chromaticAberration;
-uniform float gridIntensity;
-uniform float gridScale;
-uniform vec3 backgroundColor;
-uniform float borderWidth;
-
-vec2 curveRemapUV(vec2 uv){
-    vec2 cuv = uv*2.0-1.0;
-    vec2 offset = abs(cuv.yx)/vec2(curvature);
-    cuv += cuv*offset*offset;
-    float barrelDistance = length(cuv);
-    cuv *= 1.0 + barrelDistance*barrelDistance*0.03;
-    return cuv*0.5+0.5;
-}
-float getBrightness(vec3 c){ return dot(c, vec3(0.2,0.7,0.1)); }
-float getVignette(vec2 uv){ uv=uv*2.0-1.0; return smoothstep(1.0,0.2,length(uv)*vignetteAmount); }
-
-void main(){
-    vec2 uv = curveRemapUV(fragTexCoord);
-    vec4 col = vec4(backgroundColor,1.0);
-    if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0){ finalColor=vec4(0.0); return; }
-    float border=1.0;
-    if(uv.x < borderWidth) border *= smoothstep(0.0, borderWidth, uv.x);
-    if(uv.x > 1.0-borderWidth) border *= smoothstep(1.0, 1.0-borderWidth, uv.x);
-    if(uv.y < borderWidth) border *= smoothstep(0.0, borderWidth, uv.y);
-    if(uv.y > 1.0-borderWidth) border *= smoothstep(1.0, 1.0-borderWidth, uv.y);
-
-    float co = chromaticAberration;
-    vec4 r = texture(texture0, uv + vec2(co,0.0));
-    vec4 g = texture(texture0, uv);
-    vec4 b = texture(texture0, uv - vec2(co,0.0));
-    vec4 base = vec4(r.r, g.g, b.b, g.a);
-
-    vec4 rC = texture(texture0, uv + vec2(colorBleedSpread,0.0));
-    vec4 bC = texture(texture0, uv - vec2(colorBleedSpread,0.0));
-    vec4 center = mix(base, vec4(rC.r, base.g, bC.b, base.a), colorBleedStrength);
-
-    vec4 glow = vec4(0.0);
-    float bright = getBrightness(center.rgb);
-    if(bright > glowThreshold){
-        for(float i=1.0;i<=8.0;i+=1.0){
-            float off=i*glowSpread; float w=pow(0.85,i);
-            glow += ( texture(texture0, uv-vec2(off,0.0)) + texture(texture0, uv+vec2(off,0.0))
-                    + texture(texture0, uv-vec2(0.0,off)) + texture(texture0, uv+vec2(0.0,off))
-                    + texture(texture0, uv+vec2(-off,-off)*0.707)
-                    + texture(texture0, uv+vec2(off,-off)*0.707)
-                    + texture(texture0, uv+vec2(-off,off)*0.707)
-                    + texture(texture0, uv+vec2(off,off)*0.707) ) * w * 0.5;
-        }
-        glow *= center / max(0.001, bright);
-        glow *= glowStrength * smoothstep(glowThreshold, 1.0, bright);
-    }
-
-    vec4 finalC = mix(center, center + glow, 0.7);
-    finalC += glow * bloomStrength;
-
-    float scanline = sin(uv.y*scanlineCount + time*10.0)*0.5+0.5;
-    scanline = 1.0 - (scanlineIntensity*scanline);
-    float flicker = 1.0 + sin(time*100.0)*flickerAmount;
-
-    float gridX = abs(sin(uv.x*resolution.x/gridScale));
-    float gridY = abs(sin(uv.y*resolution.y/gridScale));
-    gridX = smoothstep(0.95,1.0,gridX);
-    gridY = smoothstep(0.95,1.0,gridY);
-    float grid = max(gridX, gridY) * gridIntensity;
-
-    finalC.rgb *= (1.0 - grid);
-    finalC.rgb = mix(backgroundColor, finalC.rgb, 0.9);
-    finalC.rgb += backgroundColor * 0.15;
-
-    float vig = getVignette(uv);
-    finalC.rgb *= vig * border;
-    float edgeGlow = (1.0 - border) * 0.5;
-    finalC.rgb += vec3(0.1) * edgeGlow;
-
-    finalColor = finalC * scanline * flicker;
-}
-)";
-
 // -------------- Animation State --------------
 struct Animation {
     bool isRolling = false;
@@ -256,7 +148,7 @@ static int ComputeFacingFace(const std::vector<Label>& labels, const Camera3D& c
     return bestIdx;
 }
 
-static void StartRoll(std::vector<Label>& labels){
+static void StartRoll(void) {
     anim.isRolling = true;
     anim.rollStart = GetTime()*1000.0;
     anim.angularVel = {(GetRandomValue(-100,100)/100.0f)*cfg.initialAngularVelocity,
@@ -269,9 +161,9 @@ static void StartRoll(std::vector<Label>& labels){
 
 int main(){
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE);
-    InitWindow(1200, 800, "D20 + CRT (raylib)");
+    InitWindow(1200, 800, "D20 Roller");
 
-    Camera3D cam = {0};
+    Camera3D cam;
     cam.position = { 100, 100, 100 };
     cam.target   = { 0, 0, 0 };
     cam.up       = { 0, 1, 0 };
@@ -300,38 +192,10 @@ int main(){
     RenderTexture2D rtScene = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
     RenderTexture2D rtPixel = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
 
-    Shader shPixel = LoadShader(nullptr, nullptr); // will replace fragment below
-    shPixel = LoadShaderFromMemory(nullptr, PIXELATE_FS);
-    int locPixRes = GetShaderLocation(shPixel, "resolution");
-    int locPixSize = GetShaderLocation(shPixel, "pixelSize");
-    int locPixRatio = GetShaderLocation(shPixel, "pixelHeightRatio");
-
-    Shader shCRT = LoadShaderFromMemory(nullptr, CRT_FS);
-    int locCRTTime = GetShaderLocation(shCRT, "time");
-    int locCRTRes = GetShaderLocation(shCRT, "resolution");
-    auto setCRT = [&](int id, float v){ SetShaderValue(shCRT, id, &v, SHADER_UNIFORM_FLOAT); };
-
-    // Configure CRT uniforms (approx. from JS)
-    int uCurv = GetShaderLocation(shCRT, "curvature"); float curvature=4.0f; setCRT(uCurv,curvature);
-    int uVigAmt = GetShaderLocation(shCRT, "vignetteAmount"); float vignette=0.5f; setCRT(uVigAmt,vignette);
-    int uScanI = GetShaderLocation(shCRT, "scanlineIntensity"); float scanI=0.075f; setCRT(uScanI,scanI);
-    int uScanC = GetShaderLocation(shCRT, "scanlineCount"); float scanC=800.0f; setCRT(uScanC,scanC);
-    int uFlick = GetShaderLocation(shCRT, "flickerAmount"); float flick=0.05f; setCRT(uFlick,flick);
-    int uBloom = GetShaderLocation(shCRT, "bloomStrength"); float bloom=0.4f; setCRT(uBloom,bloom);
-    int uGlowS = GetShaderLocation(shCRT, "glowStrength"); float glowS=0.8f; setCRT(uGlowS,glowS);
-    int uGlowSp = GetShaderLocation(shCRT, "glowSpread"); float glowSp=0.02f; setCRT(uGlowSp,glowSp);
-    int uGlowT = GetShaderLocation(shCRT, "glowThreshold"); float glowT=0.4f; setCRT(uGlowT,glowT);
-    int uBleedS = GetShaderLocation(shCRT, "colorBleedStrength"); float bleedS=0.25f; setCRT(uBleedS,bleedS);
-    int uBleedSp = GetShaderLocation(shCRT, "colorBleedSpread"); float bleedSp=0.0004f; setCRT(uBleedSp,bleedSp);
-    int uChrom = GetShaderLocation(shCRT, "chromaticAberration"); float chrom=0.004f; setCRT(uChrom,chrom);
-    int uGridI = GetShaderLocation(shCRT, "gridIntensity"); float gridI=0.2f; setCRT(uGridI,gridI);
-    int uGridS = GetShaderLocation(shCRT, "gridScale"); float gridS=2.0f; setCRT(uGridS,gridS);
-    int uBorder = GetShaderLocation(shCRT, "borderWidth"); float border=0.03f; setCRT(uBorder,border);
-    int uBg = GetShaderLocation(shCRT, "backgroundColor"); float bg[3] = {0.1f,0.1f,0.1f}; SetShaderValue(shCRT, uBg, bg, SHADER_UNIFORM_VEC3);
 
     // State
     Vector3 rotation = { GetRandomValue(0, 628)/100.0f, GetRandomValue(0, 628)/100.0f, GetRandomValue(0, 628)/100.0f };
-    StartRoll(labels); // auto-roll once
+    StartRoll(); // auto-roll once
 
     while (!WindowShouldClose()){
         // Resize handling
@@ -342,7 +206,7 @@ int main(){
         }
 
         // Input
-        if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !anim.isRolling) StartRoll(labels);
+        if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !anim.isRolling) StartRoll();
 
         // Animation step
         double nowMs = GetTime()*1000.0;
@@ -372,10 +236,19 @@ int main(){
             }
         }
 
-        // Per-label visibility against camera
-        for (auto& L : labels){
-            Vector3 dir = Vector3Normalize(Vector3Subtract(cam.position, L.pos));
-            L.visible = (Vector3DotProduct(L.normal, dir) > 0.0f);
+        for (int i=0;i<20;i++){
+            auto & label = labels[i];
+            // rotate pos by rotation
+            Matrix Mrot = MatrixRotateXYZ({rotation.x, rotation.y, rotation.z});
+            float s = cfg.initialScale - anim.currentScale;
+            Matrix Msca = MatrixScale(s, s, s);
+            Matrix M = MatrixMultiply(Mrot, Msca);
+            label.pos = Vector3Transform(faces[i].center, M);
+            // offset slightly outwards along normal 
+            Vector3 n = Vector3Transform(faces[i].normal, Mrot);
+            label.pos = Vector3Add(label.pos, Vector3Scale(Vector3Normalize(n), 1.5f * s));
+            Vector3 dir = Vector3Normalize(Vector3Subtract(cam.position, label.pos));
+            label.visible = (Vector3DotProduct(n, dir) > 0.0f);
         }
 
         // --- Render 3D to rtScene ---
@@ -397,14 +270,14 @@ int main(){
 
                 // Labels as billboards
                 for (size_t i=0;i<labels.size();++i){
-                    auto& L = labels[i]; if (!L.visible) continue;
-                    Color tint = L.tint;
+                    auto& label = labels[i]; if (!label.visible) continue;
+                    Color tint = label.tint;
                     if ((int)i == anim.flashedFace){
                         if (nowMs - anim.flashStart < cfg.flashDuration) tint = cfg.flashColor;
                     }
                     // Billboard size: world units -> convert via distance (orthographic so stable)
-                    float size = cfg.labelScale * s / 20.0f; // tweak factor for world units
-                    DrawBillboard(cam, L.tex, L.pos, size, tint);
+                    float size = cfg.labelScale * s / 5.f; // tweak factor for world units
+                    DrawBillboard(cam, label.tex, label.pos, size, tint);
                 }
             EndMode3D();
         EndTextureMode();
@@ -412,24 +285,13 @@ int main(){
         // --- Pass 1: Pixelate ---
         BeginTextureMode(rtPixel);
             ClearBackground(BLACK);
-            BeginShaderMode(shPixel);
-                Vector2 res = {(float)GetScreenWidth(), (float)GetScreenHeight()};
-                SetShaderValue(shPixel, locPixRes, &res, SHADER_UNIFORM_VEC2);
-                SetShaderValue(shPixel, locPixSize, &cfg.pixelSize, SHADER_UNIFORM_FLOAT);
-                SetShaderValue(shPixel, locPixRatio, &cfg.pixelHeightRatio, SHADER_UNIFORM_FLOAT);
-                DrawTextureRec(rtScene.texture, {0,0,(float)rtScene.texture.width, -(float)rtScene.texture.height}, {0,0}, WHITE);
-            EndShaderMode();
+            DrawTextureRec(rtScene.texture, {0,0,(float)rtScene.texture.width, -(float)rtScene.texture.height}, {0,0}, WHITE);
         EndTextureMode();
 
         // --- Pass 2: CRT to screen ---
         BeginDrawing();
             ClearBackground(BLACK);
-            BeginShaderMode(shCRT);
-                Vector2 res2 = {(float)GetScreenWidth(), (float)GetScreenHeight()};
-                SetShaderValue(shCRT, locCRTRes, &res2, SHADER_UNIFORM_VEC2);
-                float t = (float)GetTime(); SetShaderValue(shCRT, locCRTTime, &t, SHADER_UNIFORM_FLOAT);
-                DrawTextureRec(rtPixel.texture, {0,0,(float)rtPixel.texture.width, -(float)rtPixel.texture.height}, {0,0}, WHITE);
-            EndShaderMode();
+            DrawTextureRec(rtPixel.texture, {0,0,(float)rtPixel.texture.width, -(float)rtPixel.texture.height}, {0,0}, WHITE);
 
             // Tiny HUD
             DrawText("Click to roll the D20", 16, 16, 20, Color{200,255,200,255});
@@ -445,8 +307,6 @@ int main(){
     UnloadModel(model);
     UnloadRenderTexture(rtScene);
     UnloadRenderTexture(rtPixel);
-    UnloadShader(shCRT);
-    UnloadShader(shPixel);
     CloseWindow();
     return 0;
 }

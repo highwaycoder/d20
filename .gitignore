@@ -16,3 +16,5 @@ cmake_install.cmake
 d20.sln
 d20.vcxproj
 d20.vcxproj.filters
+Makefile
+d20
